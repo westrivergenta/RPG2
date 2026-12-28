@@ -836,7 +836,8 @@ function mkTex(fn){const c=document.createElement('canvas');c.width=TX;c.height=
 const TILE_KEYS=['forest','mount','townR','townS','caveEnt','towerEnt','castleGate','grass','path','sand','water0','water1','bridge','caveW','caveW2','caveF','caveC','towerW','towerW2','towerF','castleW','castleW2','castleF','shrine','swamp0','swamp1','light','towerC','castleC'];
 const tileArt=new Image();tileArt.onload=()=>{const c=document.createElement('canvas');c.width=TS;c.height=TS;const x=c.getContext('2d');
   TILE_KEYS.forEach((k,i)=>{x.clearRect(0,0,TS,TS);x.drawImage(tileArt,i*TS,0,TS,TS,0,0,TS,TS);T[k]=new Uint32Array(x.getImageData(0,0,TS,TS).data.buffer.slice(0));});};
-function loadTileArt(){tileArt.src='assets/tiles.png';gateArt.src='assets/gates.png';}
+function loadTileArt(){tileArt.src='assets/tiles.png';gateArt.src='assets/gates.png';
+  const s=document.createElement('script');s.src='assets/buildings.js';s.onload=b3Init;document.head.appendChild(s);}
 // 1マスの 入口に なる たてもの（町・洞窟・塔・ほこら・魔王城）。絵は 128x64 を 1マスに おさめて えがく
 const GATE_KEYS=['T','S','C','W','R','X'],GT={};const gateArt=new Image();
 gateArt.onload=()=>{const c=document.createElement('canvas');c.width=128;c.height=64;const x=c.getContext('2d');
@@ -1144,12 +1145,96 @@ const img=ctx.createImageData(W,H),buf=new Uint32Array(img.data.buffer),zbuf=new
 const FOV=0.72,LIGHT={world:7,cave:7,tower:8,castle:10};
 function shade(c,b,fm,fr,fg,fb){let r=c&255,g=(c>>>8)&255,bl=(c>>>16)&255;r*=b;g*=b;bl*=b;if(fm>0){r+=(fr-r)*fm;g+=(fg-g)*fm;bl+=(fb-bl)*fm;}return (0xff000000|((bl|0)<<16)|((g|0)<<8)|(r|0))>>>0;}
 function floorTex(c,wf){
-  if(map.theme==='world'){if(c==='~')return wf?T.water1:T.water0;if(c==='p')return wf?T.swamp1:T.swamp0;return T[WORLD_FLOOR[c]]||T.grass;}
+  if(map.theme==='world'){if(GATE3D[c])c=GATE3D[c][2];if(c==='~')return wf?T.water1:T.water0;if(c==='p')return wf?T.swamp1:T.swamp0;return T[WORLD_FLOOR[c]]||T.grass;}
   if(map.theme==='castle'&&(c==='='||c==='E'))return T.carpet;return T[THEME[map.theme].floor];
 }
 function wallTex(c,x,y){
   if(map.theme==='world')return T[WORLD_WALL[c]]||T.forest;
   const th=THEME[map.theme];return ((x*7+y*13)%5===0)?T[th.wall2]:T[th.wall];
+}
+/* =================== たてもの（立体） =================== */
+// Godot で つくった 形（assets/buildings.js）を WebGL で えがき、一人称の 画面に かさねる。
+// WebGL が つかえない ときは、いままでの 平らな 絵（gates.png）に もどる。
+// [形の 名前, 正面の 向き（0北 1東 2南 3西）, 足もとの 地面, 高さ（かべを 1と する。なければ 0.99）]
+const GATE3D={T:['castle',1,'.'],S:['house',3,',',0.82],C:['cave',2,','],W:['tower',2,':'],R:['shrine',3,'.'],X:['demon_castle',0,'p']};
+const B3={ok:false,gl:null,px:null,mesh:{},mask:new Uint8Array(W),seen:new Map()};
+const B3_VS=`attribute vec4 aP;attribute vec4 aC;attribute vec3 aN;attribute vec2 aU;
+uniform vec4 uAt;uniform vec4 uCam;uniform float uS;
+varying vec3 vL;varying vec4 vC;varying vec3 vN;varying vec2 vU;varying float vK;varying float vD;
+void main(){vec3 p=aP.xyz/6000.;vec2 f=uAt.zw;
+vec2 w=uAt.xy+uS*(p.x*vec2(f.y,-f.x)+p.z*f)-uCam.xy;
+float d=dot(w,uCam.zw),l=dot(w,vec2(-uCam.w,uCam.z));
+vL=p;vC=aC;vN=aN;vU=aU/1000.;vK=aP.w;vD=d;
+gl_Position=vec4(l/${FOV},2.*uS*p.y-1.,1.0025*d-.1002,d);}`;
+const B3_FS=`#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform vec3 uFog;uniform float uS;
+varying vec3 vL;varying vec4 vC;varying vec3 vN;varying vec2 vU;varying float vK;varying float vD;
+float h2(vec2 p){return fract(sin(dot(p,vec2(12.71,31.17)))*4375.5453);}
+float h3(vec3 p){return fract(sin(dot(p,vec3(12.71,31.17,7.47)))*4375.5453);}
+float noise(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),
+mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z);}
+void main(){if(vL.y<0.)discard;
+vec3 c=vC.rgb;float n=noise(vL*5.);
+float blur=vD*${(2*FOV/W).toFixed(5)}/uS,near=1.-smoothstep(.05,.15,blur);
+if(vK<.5){c*=.94+.12*n;}
+else if(vK<1.5){vec2 p=vU/vec2(.4,.2);p.x+=.5*mod(floor(p.y),2.);vec2 f=fract(p),q=min(f,1.-f)*vec2(.4,.2);
+float seam=1.-smoothstep(.008,.022+blur*.8,min(q.x,q.y));
+c*=1.+near*(.26*(h2(floor(p))-.5)-.42*seam);c*=.88+.24*n;}
+else if(vK<2.5){vec2 p=vU/vec2(.2,.22);p.x+=.5*mod(floor(p.y),2.);vec2 f=fract(p);float lip=.3*pow(abs(f.x-.5)*2.,2.);
+float line=1.-smoothstep(.04,.2+blur*2.5,abs(f.y-lip));c*=1.+near*(.3*(h2(floor(p))-.5)-.5*line+.12);}
+else if(vK<3.5){c*=.72+.56*n;}
+else if(vK<4.5){float f=fract(vU.x/.16);c*=(.85+.3*h2(vec2(floor(vU.x/.16),3.)))*(1.-.5*near*(1.-smoothstep(.05,.2,min(f,1.-f))));}
+else{float l=noise(vL*9.);c*=.62+.3*smoothstep(.35,.45,l)+.4*smoothstep(.58,.68,l);}
+float lit=smoothstep(-.35,.5,dot(normalize(vN),vec3(.42,.70,.58)));
+vec3 tone=mix(vec3(.58,.56,.68),vec3(1.1),lit);
+c=min(c*mix(tone,vec3(1.),vC.a),1.);
+gl_FragColor=vec4(mix(c,uFog,clamp((vD-3.)/16.,0.,.92)),1.);}`;
+function b3Bytes(s){const t=atob(s),u=new Uint8Array(t.length);for(let i=0;i<t.length;i++)u[i]=t.charCodeAt(i);return u;}
+function b3Init(){
+  const D=window.LUMINA_BUILDINGS;B3.ok=false;if(!D)return;
+  try{
+    if(!B3.gl){
+      const c=document.createElement('canvas');c.width=W;c.height=H;B3.gl=c.getContext('webgl',{alpha:true,antialias:true,depth:true});
+      if(!B3.gl)return;
+      c.addEventListener('webglcontextlost',e=>{e.preventDefault();B3.ok=false;});c.addEventListener('webglcontextrestored',b3Init);
+      B3.px=new Uint32Array(W*H);B3.bytes=new Uint8Array(B3.px.buffer);
+    }
+    const gl=B3.gl,pr=gl.createProgram();
+    [[gl.VERTEX_SHADER,B3_VS],[gl.FRAGMENT_SHADER,B3_FS]].forEach(([k,src])=>{const s=gl.createShader(k);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));gl.attachShader(pr,s);});
+    ['aP','aC','aN','aU'].forEach((n,i)=>gl.bindAttribLocation(pr,i,n));
+    gl.linkProgram(pr);if(!gl.getProgramParameter(pr,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(pr));
+    gl.useProgram(pr);B3.u={};['uAt','uCam','uS','uFog'].forEach(n=>B3.u[n]=gl.getUniformLocation(pr,n));
+    for(let i=0;i<4;i++)gl.enableVertexAttribArray(i);
+    gl.enable(gl.DEPTH_TEST);gl.viewport(0,0,W,H);gl.clearColor(0,0,0,0);
+    Object.keys(GATE3D).forEach(k=>{const m=D[GATE3D[k][0]],v=gl.createBuffer(),i=gl.createBuffer(),ix=b3Bytes(m.i);
+      gl.bindBuffer(gl.ARRAY_BUFFER,v);gl.bufferData(gl.ARRAY_BUFFER,b3Bytes(m.v),gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,i);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,ix,gl.STATIC_DRAW);
+      B3.mesh[k]={v,i,n:ix.length/2,s:Math.min(0.495/m.wide,(GATE3D[k][3]||0.99)/m.tall)};}); // 1マスから はみださない 大きさ
+    B3.ok=!gl.getError();
+  }catch(e){console.warn('たてものを 立体で えがけません',e);B3.ok=false;}
+}
+// 見えている たてものを えがいて、かべに かくれていない 列だけ 画面に かさねる
+function b3Draw(cx,cy,dX,dY,fog){
+  const gl=B3.gl,u=B3.u;let x0=W,x1=-1;for(let x=0;x<W;x++)if(B3.mask[x]){if(x<x0)x0=x;x1=x;}
+  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.uniform4f(u.uCam,cx,cy,dX,dY);gl.uniform3f(u.uFog,fog[0]/255,fog[1]/255,fog[2]/255);
+  for(const [k,x,y] of B3.seen.values()){const m=B3.mesh[k],f=DIRV[GATE3D[k][1]];
+    gl.bindBuffer(gl.ARRAY_BUFFER,m.v);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,m.i);
+    gl.vertexAttribPointer(0,4,gl.SHORT,false,20,0);gl.vertexAttribPointer(1,4,gl.UNSIGNED_BYTE,true,20,8);
+    gl.vertexAttribPointer(2,3,gl.BYTE,true,20,12);gl.vertexAttribPointer(3,2,gl.SHORT,false,20,16);
+    gl.uniform4f(u.uAt,x+0.5,y+0.5,f[0],f[1]);gl.uniform1f(u.uS,m.s);
+    gl.drawElements(gl.TRIANGLES,m.n,gl.UNSIGNED_SHORT,0);}
+  const w=x1-x0+1,p=B3.px;gl.readPixels(x0,0,w,H,gl.RGBA,gl.UNSIGNED_BYTE,B3.bytes);
+  for(let y=0;y<H;y++){let a=(H-1-y)*w,b=y*W+x0;
+    for(let x=x0;x<=x1;x++,a++,b++){const c=p[a],al=c>>>24;if(!al||!B3.mask[x])continue;
+      if(al===255){buf[b]=c;continue;}
+      const o=buf[b],k=1-al/255; // ふちは うしろの 絵と まぜる
+      buf[b]=(0xff000000|(Math.min(255,((c>>>16)&255)+((o>>>16)&255)*k)<<16)|(Math.min(255,((c>>>8)&255)+((o>>>8)&255)*k)<<8)|Math.min(255,(c&255)+(o&255)*k))>>>0;}}
 }
 function render3D(cx,cy,ang){
   const outdoor=map.theme==='world',LR=LIGHT[map.theme],fog=THEME.world.fog,fr=fog[0],fg=fog[1],fb=fog[2];
@@ -1172,13 +1257,16 @@ function render3D(cx,cy,ang){
   if(outdoor){
     for(let x=0;x<W;x++){const camX=2*x/W-1;let a=ang+Math.atan(camX*FOV);let u=Math.floor(((a/(Math.PI*2))%1+1)%1*512);for(let y=0;y<=HALF;y++)buf[y*W+x]=T.sky[Math.min(HALF-1,y)*512+u];}
   }
+  const solid=outdoor&&B3.ok;if(solid){B3.mask.fill(0);B3.seen.clear();}
   for(let x=0;x<W;x++){
     const camX=2*x/W-1,rdx=dX+pX*camX,rdy=dY+pY*camX;
     let mx=Math.floor(cx),my=Math.floor(cy);const ddx=Math.abs(1/rdx),ddy=Math.abs(1/rdy);
     let stx,sty,sdx,sdy,side=0,hit=false,c='';
     if(rdx<0){stx=-1;sdx=(cx-mx)*ddx;}else{stx=1;sdx=(mx+1-cx)*ddx;}
     if(rdy<0){sty=-1;sdy=(cy-my)*ddy;}else{sty=1;sdy=(my+1-cy)*ddy;}
-    for(let s=0;s<44;s++){if(sdx<sdy){sdx+=ddx;mx+=stx;side=0;}else{sdy+=ddy;my+=sty;side=1;}c=cellAt(mx,my);if(isWallCh(c)){hit=true;break;}}
+    for(let s=0;s<44;s++){if(sdx<sdy){sdx+=ddx;mx+=stx;side=0;}else{sdy+=ddy;my+=sty;side=1;}c=cellAt(mx,my);
+      if(solid&&GATE3D[c]){B3.mask[x]=1;B3.seen.set(my*1000+mx,[c,mx,my]);continue;} // 立体の たてものは あとで かさねるので、おくの けしきも えがく
+      if(isWallCh(c)){hit=true;break;}}
     if(!hit){zbuf[x]=1e9;continue;}
     const pd=Math.max(0.05,side===0?sdx-ddx:sdy-ddy);zbuf[x]=pd;
     const lh=H/pd,ds=Math.floor(HALF-lh/2),de=Math.floor(HALF+lh/2);
@@ -1191,6 +1279,7 @@ function render3D(cx,cy,ang){
     const step=TS/lh;let tp=(Math.max(0,ds)-HALF+lh/2)*step;
     for(let y=Math.max(0,ds);y<=Math.min(H-1,de);y++){const ty=Math.min(TS-1,tp|0);tp+=step;const px=tex[ty*tw+tx];if(big&&(px>>>24)<128)continue;buf[y*W+x]=shade(px,br,fm,fr,fg,fb);}
   }
+  if(solid&&B3.seen.size)b3Draw(cx,cy,dX,dY,fog);
   // sprites
   const list=[];
   for(const s of sprites){

@@ -1,9 +1,9 @@
 // ルミナ伝承 サービスワーカー
 // ゲームを 更新したら CACHE の 名前（v1 → v2 …）を かえてください。
-const CACHE = 'lumina-densho-v3';
+const CACHE = 'lumina-densho-v4';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest',
-  'assets/alliance.jpg', 'assets/gates.png', 'assets/goddess.webp', 'assets/monsters.webp',
+  'assets/alliance.jpg', 'assets/buildings.js', 'assets/gates.png', 'assets/goddess.webp', 'assets/monsters.webp',
   'assets/portraits.jpg', 'assets/rulers.jpg', 'assets/selka.jpg', 'assets/tiles.png', 'assets/title.jpg',
   'assets/town1.jpg', 'assets/town2.jpg', 'assets/town3.jpg', 'assets/town4.jpg', 'assets/town5.jpg',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'
